@@ -1,0 +1,62 @@
+name: PR Gate - Full-Stack Smoke Test
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: pr-smoke-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-gate:
+    name: Full-Stack E2E Smoke Test
+    runs-on: ubuntu-latest
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ci]')
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Docker Compose & Kustomize Manifests
+        run: |
+          docker compose config -q
+          kubectl kustomize k8s/overlays/local > /dev/null
+          kubectl kustomize k8s/overlays/eks > /dev/null
+
+      - name: Build & Start Full 9-Container Stack
+        run: docker compose up --build -d
+
+      - name: Wait for Compose Services to Become Healthy
+        run: |
+          for i in $(seq 1 40); do
+            unhealthy=$(docker compose ps --format json | jq -s '[.[] | select(.State != "running" or (.Health != "" and .Health != "healthy"))] | length')
+            if [ "${unhealthy}" -eq 0 ]; then
+              echo "All 9 containers are running and healthy!"
+              docker compose ps
+              exit 0
+            fi
+            echo "Waiting for containers to become healthy (attempt ${i}/40, pending=${unhealthy})..."
+            sleep 5
+          done
+          docker compose ps
+          exit 1
+
+      - name: Run Full-Stack End-to-End Smoke Tests
+        run: bash scripts/smoke-test.sh
+
+      - name: Collect Diagnostics on Failure
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color --tail=80
+
+      - name: Tear Down Docker Compose Stack
+        if: always()
+        run: docker compose down -v --remove-orphans

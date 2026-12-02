@@ -1,6 +1,6 @@
 # 🚀 TaskFlow CI/CD Pipelines (GitHub Actions)
 
-This directory contains **7 modular, path-filtered CI/CD workflows** that run **only on the `main` branch** (push + pull_request), supporting polyglot microservices (Java, Node.js, Golang, Rust, Next.js), Docker Hub, Helm and ArgoCD GitOps deployment.
+This directory contains **8 modular CI/CD workflows** that run **only on the `main` branch** (push + pull_request), supporting polyglot microservices (Java, Node.js, Golang, Rust, Next.js), Docker Hub, Helm and ArgoCD GitOps deployment.
 
 ---
 
@@ -16,6 +16,7 @@ Each microservice and infrastructure layer has its own isolated CI workflow usin
 | [`ci-rust-audit.yml`](workflows/ci-rust-audit.yml) | `services/audit-service/**` | `cargo fmt --check`, `cargo clippy`, `cargo test`, musl Alpine Docker build, Trivy scan, `/health` smoke test |
 | [`ci-frontend.yml`](workflows/ci-frontend.yml) | `frontend/**` | `tsc --noEmit`, `npm run build`, Next.js standalone Docker build, Trivy scan, `/api/health` smoke test |
 | [`ci-infra-k8s.yml`](workflows/ci-infra-k8s.yml) | `terraform/**`, `k8s/**`, `helm/**`, `argocd/**`, `monitoring/**`, `docker-compose.yml` | `terraform fmt -check`, `terraform validate`, `docker compose config -q`, `kubectl kustomize` (`local` & `eks`), `helm lint`, `helm template`, `kubeconform` schema check, Grafana dashboard JSON check |
+| [`ci-pr-smoke-gate.yml`](workflows/ci-pr-smoke-gate.yml) | **All** `pull_request` / `push` to `main` *(no path filter — PR merge gate)* | Validates Compose & Kustomize, boots all 9 containers (`docker compose up --build -d`), and runs [`scripts/smoke-test.sh`](../scripts/smoke-test.sh) end-to-end across Auth (Postgres), Task CRUD (Postgres), Analytics (Redis), Scheduler -> Redis Pub/Sub -> Notification (Go), and Audit (Rust). Job check name: **`Full-Stack E2E Smoke Test`** |
 | [`cd-deploy.yml`](workflows/cd-deploy.yml) | push to `main` touching `services/**` / `frontend/**`, or `workflow_dispatch` | Matrix build & push all 7 images to Docker Hub as `:<git-sha>`, then **commit the new `image.tag` to `helm/taskflow/values.yaml`** (`[skip ci]`). ArgoCD sees the commit and rolls the cluster forward. No cluster credentials in CI. |
 
 ---
@@ -39,6 +40,20 @@ Navigate to **GitHub Repository > Settings > Secrets and variables > Actions**:
 | `AWS_REGION` | `ap-southeast-2` | AWS region where EKS cluster resides |
 | `EKS_CLUSTER_NAME` | `taskflow-prod-cluster` | Target Amazon EKS cluster name |
 | `DEPLOY_ENABLED` | `false` | Safety gate preventing automatic paid cloud deployments until set to `true` |
+
+---
+
+## 🛡️ Protecting the `main` Branch (Required Status Check)
+
+Because the per-service CI workflows use `paths:` filters (and won't run on PRs that don't touch their folder), use **`Full-Stack E2E Smoke Test`** from [`ci-pr-smoke-gate.yml`](workflows/ci-pr-smoke-gate.yml) as the **Required Status Check** on `main` — it runs on every PR targeting `main`.
+
+1. Go to **GitHub Repo -> Settings -> Branches -> Add branch protection rule** (or **Rules -> Rulesets**).
+2. Set **Branch name pattern**: `main`.
+3. Enable:
+   - **Require a pull request before merging**
+   - **Require status checks to pass before merging** -> search and add **`Full-Stack E2E Smoke Test`**
+   - **Require branches to be up to date before merging** *(recommended)*
+4. *(Important for ArgoCD GitOps)* Keep **Do not allow bypassing the above settings** unchecked (or add GitHub Actions to the Ruleset bypass list) so `cd-deploy.yml` can still push its `[skip ci]` `helm/taskflow/values.yaml` tag-bump commit to `main` after merge.
 
 ---
 
