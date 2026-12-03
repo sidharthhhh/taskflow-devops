@@ -19,6 +19,24 @@ image:
   tag: 19070e33ce1bf7cf585e61e41a8766e23d767307
   pullPolicy: IfNotPresent
 # -----------------------------------------------------------------------------
+# Pod hardening applied to every microservice container (override per service
+# with services.<name>.securityContext)
+# -----------------------------------------------------------------------------
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities: {drop: [ALL]}
+  seccompProfile: {type: RuntimeDefault}
+topologySpread: # spread replicas of one service across nodes (soft constraint)
+  enabled: true
+  topologyKey: kubernetes.io/hostname
+networkPolicy: # default-deny ingress + explicit allows (needs a CNI that enforces them)
+  enabled: false
+externalSecret: # sync taskflow-secret from AWS Secrets Manager (needs External Secrets Operator)
+  enabled: false
+  region: ap-southeast-2
+  secretName: taskflow/prod/db-credentials
+  refreshInterval: 1h
+# -----------------------------------------------------------------------------
 # Shared configuration (rendered into ConfigMaps / Secret)
 # -----------------------------------------------------------------------------
 taskConfig: # -> ConfigMap "taskflow-config" (Spring Boot task API)

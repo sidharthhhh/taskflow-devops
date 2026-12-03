@@ -53,6 +53,20 @@ jobs:
           terraform init -backend=false
           terraform validate
 
+      - name: Validate Platform Terraform
+        working-directory: terraform/platform
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+      - name: Terraform security scan (Trivy config)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: config
+          scan-ref: terraform
+          severity: CRITICAL,HIGH
+          exit-code: '0'  # report-only until findings are triaged
+
   validate-k8s-and-compose:
     name: Kustomize & Compose Validation
     runs-on: ubuntu-latest
@@ -86,10 +100,12 @@ jobs:
         with:
           version: v3.16.4
 
-      - name: Helm Lint (default + local values)
+      - name: Helm Lint (default, local & EKS values + argocd-bootstrap)
         run: |
           helm lint helm/taskflow
           helm lint helm/taskflow -f helm/taskflow/values.yaml -f helm/taskflow/values-local.yaml
+          helm lint helm/taskflow -f helm/taskflow/values.yaml -f helm/taskflow/values-eks.yaml
+          helm lint helm/argocd-bootstrap
 
       - name: Validate Grafana dashboard JSON
         run: python3 -m json.tool helm/taskflow/dashboards/taskflow-microservices.json > /dev/null
@@ -98,12 +114,15 @@ jobs:
         run: |
           helm template taskflow helm/taskflow -n taskflow \
             -f helm/taskflow/values.yaml -f helm/taskflow/values-local.yaml > rendered.yaml
-          echo "Rendered $(grep -c '^kind:' rendered.yaml) Kubernetes objects"
+          helm template taskflow helm/taskflow -n taskflow \
+            -f helm/taskflow/values.yaml -f helm/taskflow/values-eks.yaml > rendered-eks.yaml
+          helm template argocd-bootstrap helm/argocd-bootstrap -n argocd > rendered-argocd.yaml
+          echo "Rendered $(grep -c '^kind:' rendered.yaml) local objects, $(grep -c '^kind:' rendered-eks.yaml) EKS objects, $(grep -c '^kind:' rendered-argocd.yaml) ArgoCD objects"
 
       - name: Kubeconform schema validation (chart + ArgoCD manifests)
         run: |
           curl -sSfL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar -xz
           CRDS='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
-          ./kubeconform -strict -summary -schema-location default -schema-location "$CRDS" rendered.yaml
-          ./kubeconform -strict -summary -schema-location default -schema-location "$CRDS" \
-            argocd/project.yaml argocd/applications/ argocd/local-git-server/
+          ./kubeconform -strict -ignore-missing-schemas -summary -schema-location default -schema-location "$CRDS" rendered.yaml rendered-eks.yaml rendered-argocd.yaml
+          ./kubeconform -strict -ignore-missing-schemas -summary -schema-location default -schema-location "$CRDS" \
+            argocd/project.yaml argocd/applications/

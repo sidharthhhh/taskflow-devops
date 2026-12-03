@@ -1,14 +1,10 @@
-# =============================================================================
-# Terraform S3 Remote Backend Configuration (Example)
-# 
-# Usage:
-#   1. Copy this file: cp backend.hcl.example backend.hcl
-#   2. Replace <YOUR_AWS_ACCOUNT_ID> with your 12-digit AWS Account ID
-#   3. Initialize:     terraform init -backend-config=backend.hcl
-# =============================================================================
+# Copy to backend.hcl (gitignored). Easiest: paste the output of
+#   terraform -chdir=bootstrap output -raw backend_config > backend.hcl
+# then:  terraform init -backend-config=backend.hcl
 
-bucket         = "taskflow-prod-tfstate-<YOUR_AWS_ACCOUNT_ID>"
-key            = "taskflow/terraform.tfstate"
-region         = "us-east-1"
-dynamodb_table = "taskflow-prod-tflocks"
-encrypt        = true
+bucket       = "taskflow-prod-tfstate-<YOUR_AWS_ACCOUNT_ID>"
+key          = "taskflow/prod/infra.tfstate"
+region       = "ap-southeast-2"
+encrypt      = true
+kms_key_id   = "<KMS_KEY_ARN_FROM_BOOTSTRAP_OUTPUT>"
+use_lockfile = true

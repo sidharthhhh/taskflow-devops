@@ -1,18 +1,16 @@
 # -----------------------------------------------------------------------------
-# AWS Budget & Cost Guardrails
-# Automatically alerts when forecasted or actual spend exceeds threshold
+# AWS Budget: alerts at 80% actual and 100% forecasted spend
 # -----------------------------------------------------------------------------
 
 resource "aws_budgets_budget" "cost_guardrail" {
-  count             = var.enable_budget ? 1 : 0
-  name              = "${var.project_name}-${var.environment}-monthly-budget"
-  budget_type       = "COST"
-  limit_amount      = var.monthly_budget_limit
-  limit_unit        = "USD"
-  time_unit         = "MONTHLY"
-  time_period_start = "2026-01-01_00:00"
+  count = var.enable_budget ? 1 : 0
 
-  # Alert 1: 80% Actual spend reached
+  name         = "${var.project_name}-${var.environment}-monthly-budget"
+  budget_type  = "COST"
+  limit_amount = var.monthly_budget_limit
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
+
   notification {
     comparison_operator        = "GREATER_THAN"
     threshold                  = 80
@@ -21,7 +19,6 @@ resource "aws_budgets_budget" "cost_guardrail" {
     subscriber_email_addresses = [var.budget_alert_email]
   }
 
-  # Alert 2: 100% Forecasted spend reached
   notification {
     comparison_operator        = "GREATER_THAN"
     threshold                  = 100

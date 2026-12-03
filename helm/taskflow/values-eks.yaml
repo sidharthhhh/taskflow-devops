@@ -1,0 +1,44 @@
+# =============================================================================
+#  EKS overrides (AWS EKS, ap-southeast-2) - layered on top of values.yaml
+#
+#  Deployed by ArgoCD (bootstrapped by terraform/platform).
+#  - credentials come from AWS Secrets Manager via External Secrets Operator
+#    (nothing sensitive is stored in git)
+#  - NetworkPolicies on (enforced by the VPC CNI)
+#  - frontend is the ONLY public entrypoint (internet-facing LoadBalancer)
+#  - postgres & audit use encrypted gp3 EBS volumes (StorageClass from terraform)
+#  - >=2 replicas for stateless services, spread across nodes/AZs
+# =============================================================================
+secret:
+  create: false # the Secret is produced by the ExternalSecret below
+
+externalSecret:
+  enabled: true
+  region: ap-southeast-2
+  secretName: taskflow/prod/db-credentials
+
+networkPolicy:
+  enabled: true
+
+postgres:
+  storage:
+    storageClass: gp3
+
+services:
+  frontend:
+    replicas: 2
+    service:
+      type: LoadBalancer
+      port: 80
+    pdb: {enabled: true, maxUnavailable: 1}
+  auth:
+    replicas: 2
+    pdb: {enabled: true, maxUnavailable: 1}
+  task:
+    autoscaling: {enabled: true, minReplicas: 2, maxReplicas: 6, targetCPU: 75}
+    pdb: {enabled: true, maxUnavailable: 1}
+  audit:
+    data:
+      persistence:
+        enabled: true
+        storageClass: gp3

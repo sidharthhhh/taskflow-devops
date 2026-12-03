@@ -1,24 +1,29 @@
 output "vpc_id" {
-  description = "The ID of the created VPC"
+  description = "ID of the VPC"
   value       = aws_vpc.main.id
 }
 
-output "vpc_cidr_block" {
-  description = "The primary CIDR block of the VPC"
+output "vpc_cidr" {
+  description = "CIDR block of the VPC"
   value       = aws_vpc.main.cidr_block
 }
 
 output "public_subnet_ids" {
-  description = "List of IDs for the public subnets"
-  value       = aws_subnet.public[*].id
+  description = "Public subnet IDs, ordered by AZ"
+  value       = [for az in local.azs : aws_subnet.public[az].id]
 }
 
 output "private_subnet_ids" {
-  description = "List of IDs for the private subnets"
-  value       = aws_subnet.private[*].id
+  description = "Private subnet IDs, ordered by AZ"
+  value       = [for az in local.azs : aws_subnet.private[az].id]
 }
 
-output "nat_gateway_ip" {
-  description = "Public IP of the NAT Gateway"
-  value       = aws_eip.nat.public_ip
+output "availability_zones" {
+  description = "AZs used by the subnets"
+  value       = local.azs
+}
+
+output "nat_public_ips" {
+  description = "Public IPs of the NAT gateways (the source IPs of all outbound traffic - allow-list these elsewhere)"
+  value       = [for az in local.nat_azs : aws_eip.nat[az].public_ip]
 }

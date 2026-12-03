@@ -1,0 +1,68 @@
+{{- /*
+  Zero-trust networking inside the namespace (enabled with networkPolicy.enabled).
+    1. default-deny all INGRESS
+    2. allow pod-to-pod traffic inside this namespace
+    3. allow Prometheus (namespace "monitoring") to scrape
+    4. allow the internet-facing frontend to receive traffic from anywhere
+  Egress is left open (pods need DNS, Redis, Postgres, Docker Hub, ...).
+  EKS enforces these through the VPC CNI (enableNetworkPolicy=true in Terraform).
+*/ -}}
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  labels:
+    {{- include "taskflow.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-same-namespace
+  labels:
+    {{- include "taskflow.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-scrape
+  labels:
+    {{- include "taskflow.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+{{- range $key, $svc := .Values.services }}
+{{- if and $svc.enabled $svc.service (eq (default "" $svc.service.type) "LoadBalancer") }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-external-{{ $svc.name }}
+  labels:
+    {{- include "taskflow.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ $svc.name }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+{{- end }}
+{{- end }}
+{{- end }}

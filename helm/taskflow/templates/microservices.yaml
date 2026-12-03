@@ -40,6 +40,17 @@ spec:
       annotations:
         checksum/config: {{ $configChecksum }}
     spec:
+      # No service in this app calls the Kubernetes API: don't hand out a token.
+      automountServiceAccountToken: false
+      {{- if $.Values.topologySpread.enabled }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: {{ $.Values.topologySpread.topologyKey }}
+          whenUnsatisfiable: ScheduleAnyway # soft: never blocks scheduling on small clusters
+          labelSelector:
+            matchLabels:
+              app: {{ $svc.name }}
+      {{- end }}
       {{- with $svc.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}
@@ -70,6 +81,8 @@ spec:
           envFrom:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          securityContext:
+            {{- toYaml (merge (dict) ($svc.securityContext | default dict) $.Values.securityContext) | nindent 12 }}
           resources:
             {{- toYaml $svc.resources | nindent 12 }}
           {{- if $svc.health.startup }}
@@ -117,7 +130,7 @@ spec:
   {{- $svcType := (($svc.service).type) | default "ClusterIP" }}
   type: {{ $svcType }}
   ports:
-    - port: {{ $svc.port }}
+    - port: {{ (($svc.service).port) | default $svc.port }}
       targetPort: {{ $svc.port }}
       name: http
       {{- if and (eq $svcType "NodePort") (($svc.service).nodePort) }}
@@ -177,7 +190,11 @@ metadata:
     app: {{ $svc.name }}
     {{- include "taskflow.labels" $ | nindent 4 }}
 spec:
-  minAvailable: {{ $svc.pdb.minAvailable }}
+  {{- if hasKey $svc.pdb "maxUnavailable" }}
+  maxUnavailable: {{ $svc.pdb.maxUnavailable }}
+  {{- else }}
+  minAvailable: {{ $svc.pdb.minAvailable | default 1 }}
+  {{- end }}
   selector:
     matchLabels:
       app: {{ $svc.name }}

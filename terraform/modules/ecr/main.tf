@@ -1,4 +1,4 @@
-# Amazon ECR Repository for TaskFlow Container Images
+# Amazon ECR repository (optional: images currently live on Docker Hub)
 resource "aws_ecr_repository" "app_repo" {
   name                 = var.repository_name
   image_tag_mutability = var.image_tag_mutability
@@ -8,7 +8,8 @@ resource "aws_ecr_repository" "app_repo" {
   }
 
   encryption_configuration {
-    encryption_type = "AES256"
+    encryption_type = "KMS" # AWS-managed aws/ecr key; set kms_key for a CMK
+    kms_key         = var.kms_key_arn
   }
 
   tags = {
@@ -18,9 +19,8 @@ resource "aws_ecr_repository" "app_repo" {
   }
 }
 
-# Automated ECR Lifecycle Policy
-# - Retains last 30 tagged deployment images
-# - Deletes untagged/dangling images older than 14 days to minimize registry storage costs
+# Lifecycle: expire untagged images after 14 days, keep the newest N images of ANY tag.
+# (The old policy matched only v/sha-/prod- prefixes, so CI's plain-SHA tags never expired.)
 resource "aws_ecr_lifecycle_policy" "cleanup_policy" {
   repository = aws_ecr_repository.app_repo.name
 
@@ -28,29 +28,24 @@ resource "aws_ecr_lifecycle_policy" "cleanup_policy" {
     rules = [
       {
         rulePriority = 1
-        description  = "Remove untagged dangling images older than 14 days"
+        description  = "Remove untagged images older than 14 days"
         selection = {
           tagStatus   = "untagged"
           countType   = "sinceImagePushed"
           countUnit   = "days"
           countNumber = 14
         }
-        action = {
-          type = "expire"
-        }
+        action = { type = "expire" }
       },
       {
         rulePriority = 2
-        description  = "Retain at most 30 recent tagged release images"
+        description  = "Keep the newest ${var.keep_image_count} images"
         selection = {
-          tagStatus     = "tagged"
-          tagPrefixList = ["v", "sha-", "prod-", "release-"]
-          countType     = "imageCountMoreThan"
-          countNumber   = 30
+          tagStatus   = "any"
+          countType   = "imageCountMoreThan"
+          countNumber = var.keep_image_count
         }
-        action = {
-          type = "expire"
-        }
+        action = { type = "expire" }
       }
     ]
   })

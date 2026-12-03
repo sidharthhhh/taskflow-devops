@@ -102,13 +102,13 @@ taskflow-devops/
 │       └── eks/                                 # AWS EKS production overlay (GP3 PVC + LoadBalancer -> Frontend)
 ├── terraform/
 │   ├── README.md                                # Complete Terraform infrastructure guide
-│   ├── bootstrap/                               # Remote state S3 bucket & DynamoDB lock table
+│   ├── bootstrap/                               # Layer 0: remote state S3 bucket (KMS, native locking)
 │   ├── modules/                                 # Reusable VPC, ECR, and EKS modules
 │   │   ├── vpc/                                 # Multi-AZ VPC, subnets, NAT Gateway, IGW
 │   │   ├── ecr/                                 # Container registry with lifecycle scanning
 │   │   └── eks/                                 # EKS Cluster, node group, EBS CSI driver
 │   ├── {main,variables,outputs,versions}.tf     # Core infrastructure orchestration
-│   ├── github-oidc.tf                           # Optional GitHub Actions OIDC IAM role
+│   ├── platform/                                # Layer 2: gp3 StorageClass, External Secrets, ArgoCD
 │   ├── secrets.tf                               # AWS Secrets Manager DB credentials
 │   ├── backup.tf                                # S3 automated backup bucket & lifecycle
 │   ├── budget.tf                                # AWS budget & cost guardrail alerts
@@ -258,44 +258,41 @@ k3d cluster delete taskflow
 
 ### Option B: AWS EKS Deployment (`ap-southeast-2` Sydney)
 
-> 📘 **Full AWS Step-by-Step Guide**: See [**`k8s/aws.md`**](file:///c:/Users/Sidharth/Desktop/taskflow-devops/k8s/aws.md) for complete instructions covering IAM CLI setup, custom VPC provisioning, Free-Tier `t3.micro` EKS & ECS Fargate paths, Docker Hub deployment, and safe teardown.
+> 📘 **Full AWS Step-by-Step Guide**: See [**`k8s/aws.md`**](k8s/aws.md) for the older manual (kubectl/kustomize) path. It is superseded by the Terraform + ArgoCD flow below, and its `t3.micro` sizing no longer fits this stack.
+
+> The Terraform is now split into three layers (state backend, infra, in-cluster platform). Full guide, security design and destroy order: [**`terraform/README.md`**](terraform/README.md). Nothing is applied automatically; the stack costs roughly USD 240/month.
 
 #### 1. Prerequisites
-- AWS CLI configured (`aws configure` targeting `ap-southeast-2`)
-- `terraform` (`>= 1.5.0`) and `kubectl` installed
+- AWS CLI v2 authenticated to account `666952271651`, `terraform >= 1.10`, `kubectl`
+- Images are pulled from Docker Hub (built by CI); no manual `docker build/push` is needed
 
-#### 2. Provision VPC, 7 ECR Repositories & EKS via Terraform
+#### 2. Provision (3 layers)
 ```bash
-cd terraform
-terraform init
-terraform apply -auto-approve
+# Layer 0: remote state bucket (S3 + KMS, native locking)
+cd terraform/bootstrap && terraform init && terraform apply
+terraform output -raw backend_config > ../backend.hcl
+terraform output -raw platform_backend_config > ../platform/backend.hcl
+
+# Layer 1: VPC + EKS + secrets (set admin_cidrs to your /32 and a real budget_alert_email first)
+cd .. && cp terraform.tfvars.example terraform.tfvars
+terraform init -backend-config=backend.hcl && terraform apply
 aws eks update-kubeconfig --region ap-southeast-2 --name taskflow-prod-cluster
+
+# Layer 2: gp3 StorageClass, External Secrets Operator, ArgoCD (ArgoCD then deploys the app from main)
+cd platform && terraform init -backend-config=backend.hcl && terraform apply
 ```
 
-#### 3. Build & Push All 7 Images (Docker Hub or Amazon ECR)
+#### 3. Access (ArgoCD and Grafana are private: port-forward)
 ```bash
-# Example using Docker Hub (matches k8s/overlays/eks/kustomization.yaml)
-export DOCKER_USER="sidharthhhh"
-docker build --platform linux/amd64 -t ${DOCKER_USER}/taskflow-app:latest ./services/task-service
-docker build --platform linux/amd64 -t ${DOCKER_USER}/taskflow-auth-service:latest ./services/auth-service
-docker build --platform linux/amd64 -t ${DOCKER_USER}/taskflow-analytics-service:latest ./services/analytics-service
-docker build --platform linux/amd64 -t ${DOCKER_USER}/taskflow-scheduler-service:latest ./services/scheduler-service
-docker build --platform linux/amd64 -t ${DOCKER_USER}/taskflow-notification-service:latest ./services/notification-service
-docker build --platform linux/amd64 -t ${DOCKER_USER}/taskflow-audit-service:latest ./services/audit-service
-docker build --platform linux/amd64 -t ${DOCKER_USER}/taskflow-frontend:latest ./frontend
+kubectl -n argocd port-forward svc/argocd-server 8080:80
+kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80
+kubectl get svc frontend-service -n taskflow      # public LoadBalancer hostname
 ```
 
-#### 4. Deploy & Retrieve Public Frontend LoadBalancer URL
+#### 4. Teardown (reverse order)
 ```bash
-kubectl apply -k k8s/overlays/eks
-kubectl get svc frontend-service -n taskflow -w
-```
-Once `EXTERNAL-IP` resolves (e.g., `xxx.ap-southeast-2.elb.amazonaws.com`), open **`http://<EXTERNAL-IP>`** in your browser to access the Next.js Control Plane UI!
-
-#### 5. Teardown (Always delete K8s LoadBalancers before `terraform destroy`)
-```bash
-kubectl delete -k k8s/overlays/eks
-cd terraform && terraform destroy -auto-approve
+cd terraform/platform && terraform destroy   # also removes the LoadBalancers/EBS volumes the cluster created
+cd .. && terraform destroy
 ```
 
 ---
@@ -315,11 +312,11 @@ flowchart TD
 
             subgraph PublicSubnets ["Public Subnets (ap-southeast-2a & 2b)"]
                 ELB["AWS Load Balancer<br/>Internet-facing :80 -> :3000"]
-                NATGW["NAT Gateway (in 2a)<br/>Elastic IP"]
+                NATGW["NAT Gateway (shared, in 2a)<br/>Elastic IP"]
             end
 
             subgraph PrivateSubnets ["Private Subnets (ap-southeast-2a & 2b)"]
-                subgraph NodeGroup ["EKS Managed Node Group (AL2023, 2..6 x t3.micro)"]
+                subgraph NodeGroup ["EKS Managed Node Group (AL2023, 2..6 x t3.medium)"]
                     subgraph K8sNamespace ["Kubernetes Namespace: taskflow"]
                         FrontSvc["frontend-service:3000 (Next.js UI & BFF)"]
                         TaskSvc["taskflow-service:8080 (Java Spring Boot)"]
@@ -344,11 +341,11 @@ flowchart TD
         end
 
         subgraph ManagedServices ["AWS Managed Cloud Services"]
-            EKSControlPlane["Amazon EKS Control Plane (v1.31)<br/>Private & Public API Server"]
-            ECR["7 Amazon ECR Repos (for_each)<br/>Scan on Push | 14d/30-img Lifecycle"]
+            EKSControlPlane["Amazon EKS Control Plane (v1.36, STANDARD support)<br/>Public API limited to admin CIDRs"]
+            ECR["Optional ECR repos (enable_ecr)<br/>Images currently on Docker Hub"]
             SecretsMgr["AWS Secrets Manager<br/>DB + JWT + Redis Credentials"]
-            S3Backup["Amazon S3 Backup Bucket<br/>AES-256 Encrypted | Versioned | 30d Lifecycle"]
-            Budgets["AWS Budgets Guardrail<br/>$25/mo Spend Limit | 80% & 100% Alerts"]
+            S3Backup["Amazon S3 Backup Bucket<br/>SSE Encrypted, TLS-only | Versioned | 30d Lifecycle"]
+            Budgets["AWS Budgets Guardrail<br/>$250/mo Spend Limit | 80% & 100% Alerts"]
         end
     end
 
@@ -370,15 +367,15 @@ While Terraform, Docker, and GitHub Actions automate over 95% of provisioning, r
 | # | Handshake Touchpoint | Why Human Effort is Mandatory | Exact Action Required | Location / Command |
 |---|---|---|---|---|
 | **1** | **AWS CLI & Credentials** | IaC cannot invent cloud permissions; it requires human authentication. | Run `aws configure` with an IAM user with EKS, VPC, EC2, IAM, ECR, S3, Secrets Manager, and Budgets permissions. | Local Terminal (`aws configure`) |
-| **2** | **Remote State Bootstrap *(Optional)*** | Local Terraform state is default; S3 remote state requires the bucket to exist first. | *(Optional)* Run `cd terraform/bootstrap && terraform apply` and enable `backend "s3"` in `versions.tf`. | `terraform/bootstrap/` |
-| **3** | **Variable Customization** | Real emails, private repositories, and AWS regions must never be hardcoded in Git. | Copy `terraform.tfvars.example` to `terraform.tfvars` and verify `budget_alert_email`, `github_repo`, and `aws_region` (`ap-southeast-2`). | `terraform/terraform.tfvars` |
+| **2** | **Remote State Bootstrap** | The state bucket must exist before the other layers can use it. | Run `cd terraform/bootstrap && terraform apply`, then save the `backend_config` outputs as `backend.hcl` files. | `terraform/bootstrap/` |
+| **3** | **Variable Customization** | Real emails, private repositories, and AWS regions must never be hardcoded in Git. | Copy `terraform.tfvars.example` to `terraform.tfvars` and set `admin_cidrs` (your public IP /32; `0.0.0.0/0` is rejected) and a real `budget_alert_email`; verify `github_repo` and `aws_region` (`ap-southeast-2`). | `terraform/terraform.tfvars` |
 | **4** | **AWS Budget Email Confirmation** | AWS SNS anti-spam compliance requires human verification before sending cost breach alerts. | Open your email inbox (`budget_alert_email`) and **click "Confirm Subscription"** in the automated AWS Budgets email. | Personal Email Inbox |
 | **5** | **GitHub Actions & Docker Hub Secrets** | GitHub Actions runs externally and needs credentials to push images and deploy. | Configure `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, and `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` (or `AWS_ROLE_ARN`). | **GitHub Repo Settings > Secrets & variables > Actions** |
 | **6** | **Local Kubeconfig Context** | Your local machine's `kubectl` CLI must be pointed to the new cloud cluster endpoint. | Run `aws eks update-kubeconfig --region ap-southeast-2 --name taskflow-prod-cluster` to establish cluster access. | Local Terminal (`aws eks update-kubeconfig`) |
-| **7** | **AWS Load Balancer Exposure** | `frontend-service` uses EKS's in-tree LoadBalancer controller (`aws-load-balancer-scheme: internet-facing`). | No extra Helm controller needed; verify public subnets carry `kubernetes.io/role/elb = 1` (created by `modules/vpc`). | `k8s/overlays/eks/frontend-service-patch.yaml` |
-| **8** | **External Secrets Operator** | Production database passwords must never be stored in plain text inside Git or Kubernetes manifests. | Install External Secrets Operator (or sync `taskflow/prod/db-credentials` into `secret.yaml`) before starting app pods. | EKS Cluster / Secrets Manager |
+| **7** | **Public entrypoint** | Only `frontend-service` is public (LoadBalancer, plain HTTP). ArgoCD and Grafana are private. | Reach ArgoCD/Grafana with `kubectl port-forward`; add ALB + ACM TLS before real users. | `helm/taskflow/values-eks.yaml` |
+| **8** | **External Secrets Operator** | Production database passwords must never be stored in plain text inside Git or Kubernetes manifests. | Nothing to do: `terraform/platform` installs External Secrets Operator and the chart's ExternalSecret syncs `taskflow/prod/db-credentials`. | EKS Cluster / Secrets Manager |
 | **9** | **GitHub Deployment Approval Gate** | Production releases should be gated behind human authorization in enterprise environments. | In GitHub Settings, create environment `production` with required reviewers so deployments pause for your approval. | **GitHub Repo Settings > Environments > production** |
-| **10**| **Teardown Sequence Order** | Dynamic NLBs and EBS ENIs created by Kubernetes will deadlock VPC deletion if destroyed out of order. | **Always delete Kubernetes services first** (`kubectl delete -k k8s/overlays/eks`), wait 2–3 minutes, and *then* run `terraform destroy`. | Terminal (`kubectl delete` -> `terraform destroy`) |
+| **10**| **Teardown Sequence Order** | Dynamic NLBs and EBS ENIs created by Kubernetes will deadlock VPC deletion if destroyed out of order. | **Destroy `terraform/platform` first** (removes ArgoCD-created LoadBalancers/EBS volumes), wait 2–3 minutes, then destroy the root layer. | Terminal (`terraform destroy` in platform, then root) |
 
 ---
 
@@ -399,13 +396,13 @@ While Terraform, Docker, and GitHub Actions automate over 95% of provisioning, r
 ---
 
 ### 2. Remote State Bootstrap Handshake *(Optional)*
-- **Why Manual**: Local Terraform state is enabled by default in `terraform/versions.tf` for fast solo setup. If you want shared remote S3 state instead, provision the S3 bucket and DynamoDB lock table first:
+- **Why Manual**: Terraform needs a state bucket before it can use one. `terraform/bootstrap` creates a KMS-encrypted, versioned S3 bucket (native S3 locking; no DynamoDB table).
   ```bash
-  cd terraform/bootstrap
-  terraform init
-  terraform apply
+  cd terraform/bootstrap && terraform init && terraform apply
+  terraform output -raw backend_config > ../backend.hcl
+  terraform output -raw platform_backend_config > ../platform/backend.hcl
   ```
-- **Output Handshake**: Note `state_bucket_name` (e.g. `taskflow-prod-tfstate-666952271651`) and uncomment `backend "s3"` in `terraform/versions.tf`.
+- **Output Handshake**: the root and `platform/` layers are initialised with `terraform init -backend-config=backend.hcl`.
 
 ---
 
@@ -436,7 +433,7 @@ While Terraform, Docker, and GitHub Actions automate over 95% of provisioning, r
 - **Why Manual**: GitHub Actions runs outside AWS and Docker Hub and needs credentials to push images and deploy.
 - **Action Required**:
   In your GitHub repository, open **Settings > Secrets and variables > Actions**:
-  - **Secrets**: `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, and either `AWS_ROLE_ARN` (if OIDC is allowed) or `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` (when an AWS Organization SCP blocks OIDC creation).
+  - **Secrets**: `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, and `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` (your AWS Organization SCP blocks OIDC provider creation, so keyless `AWS_ROLE_ARN` is not possible; the GitOps flow itself needs no AWS keys in CI).
   - **Variables**: `AWS_REGION=ap-southeast-2`, `EKS_CLUSTER_NAME=taskflow-prod-cluster`, `DEPLOY_ENABLED=true` (when ready for CD).
 
 ---
@@ -451,17 +448,20 @@ While Terraform, Docker, and GitHub Actions automate over 95% of provisioning, r
 
 ---
 
-### 7. AWS Load Balancer Exposure *(Automatic via In-Tree Controller)*
-- **Note**: `k8s/overlays/eks/frontend-service-patch.yaml` uses EKS's built-in in-tree AWS LoadBalancer integration (`service.beta.kubernetes.io/aws-load-balancer-scheme: "internet-facing"`), so **no extra Helm Load Balancer Controller installation is required**.
-- Simply ensure your VPC public subnets carry the `"kubernetes.io/role/elb" = "1"` tag (already handled by `terraform/modules/vpc`).
+### 7. Public Entrypoint & Private Admin UIs
+- Only `frontend-service` is exposed (internet-facing LoadBalancer from `helm/taskflow/values-eks.yaml`; subnets carry the `kubernetes.io/role/elb` tag from `terraform/modules/vpc`).
+- ArgoCD and Grafana are ClusterIP: use `kubectl -n argocd port-forward svc/argocd-server 8080:80` and `kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80`.
+- The frontend is plain HTTP. Put an ALB + ACM certificate (and WAF) in front before real users.
 
 ---
 
 ### 8. External Secrets Operator / DB Credentials Sync Handshake
 - **Why Manual**: Production database passwords should never be stored in plain text inside Git or Kubernetes manifests.
-- **Action Required**:
-  - Terraform generates a random 24-character password in AWS Secrets Manager (`taskflow/prod/db-credentials`).
-  - Install **External Secrets Operator** (`helm install external-secrets external-secrets/external-secrets -n kube-system`) or inject the credentials into Kubernetes `secret.yaml` before deployment so Spring Boot can authenticate.
+- **How it works (automatic)**:
+  - Terraform generates random credentials in AWS Secrets Manager (`taskflow/prod/db-credentials`, KMS-encrypted).
+  - `terraform/platform` installs External Secrets Operator, which authenticates with EKS Pod Identity (no static keys).
+  - The chart's `ExternalSecret` (enabled in `values-eks.yaml`) creates the `taskflow-secret` Kubernetes Secret; `secret.create` is false on EKS.
+- **Verify**: `kubectl -n taskflow get externalsecret taskflow-secret` should show `SecretSynced`.
 
 ---
 
@@ -478,18 +478,16 @@ While Terraform, Docker, and GitHub Actions automate over 95% of provisioning, r
 - **Why Manual**: When an AWS Network Load Balancer or EBS volume is created dynamically by Kubernetes, AWS attaches Elastic Network Interfaces (ENIs) inside your VPC subnets. If you run `terraform destroy` first, the VPC deletion will fail with `DependencyViolation`!
 - **Action Required (Strict Destruction Sequence)**:
   ```bash
-  # Step 1: ALWAYS delete Kubernetes services and StatefulSets first:
-  kubectl delete -k k8s/overlays/eks
+  # Step 1: destroy the platform layer (ArgoCD and the apps it created)
+  cd terraform/platform && terraform destroy
 
-  # Step 2: Wait 2-3 minutes for AWS to release Load Balancers and ENIs
+  # Step 2: wait 2-3 minutes for AWS to release Load Balancers and ENIs
+  #         (if frontend-service is still present: kubectl delete svc frontend-service -n taskflow)
 
-  # Step 3: Now cleanly destroy AWS infrastructure:
-  cd terraform
-  terraform destroy -auto-approve
+  # Step 3: destroy the infra layer
+  cd .. && terraform destroy
 
-  # Step 4: (Optional) Destroy bootstrap state storage:
-  cd bootstrap
-  terraform destroy -auto-approve
+  # The bootstrap state bucket has prevent_destroy on purpose; remove that lifecycle block to delete it.
   ```
 
 ---

@@ -1,0 +1,20 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: taskflow
+  namespace: {{ .Release.Namespace }}
+spec:
+  description: TaskFlow microservices + monitoring
+  sourceRepos:
+    - {{ .Values.repoURL }}
+    - {{ .Values.monitoring.chartRepoURL }}
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: {{ .Values.taskflow.namespace }}
+    - server: https://kubernetes.default.svc
+      namespace: {{ .Values.monitoring.namespace }}
+    - server: https://kubernetes.default.svc
+      namespace: kube-system
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"

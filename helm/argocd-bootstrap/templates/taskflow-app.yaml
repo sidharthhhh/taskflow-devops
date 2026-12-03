@@ -1,0 +1,46 @@
+{{- if .Values.taskflow.enabled }}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: taskflow
+  namespace: {{ .Release.Namespace }}
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: taskflow
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: {{ .Values.taskflow.path }}
+    helm:
+      releaseName: taskflow
+      valueFiles:
+        {{- toYaml .Values.taskflow.valueFiles | nindent 8 }}
+      {{- if not .Values.monitoring.enabled }}
+      parameters:
+        - name: monitoring.serviceMonitor.enabled
+          value: "false"
+      {{- end }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ .Values.taskflow.namespace }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ApplyOutOfSyncOnly=true
+    retry:
+      limit: 20
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      name: taskflow-app
+      jsonPointers:
+        - /spec/replicas
+{{- end }}

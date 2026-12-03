@@ -12,9 +12,4 @@ provider "aws" {
   }
 }
 
-# Caller identity to retrieve current AWS Account ID
 data "aws_caller_identity" "current" {}
-
-# Current AWS Partition and Region
-data "aws_partition" "current" {}
-data "aws_region" "current" {}

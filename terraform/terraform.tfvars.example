@@ -1,46 +1,30 @@
-# =============================================================================
-# TaskFlow Terraform Configuration Variables (Example)
-# Copy this file to `terraform.tfvars` and customize before applying.
-# =============================================================================
+# Copy to terraform.tfvars (gitignored) and edit.
 
-# AWS Region to deploy resources into (Sydney)
-aws_region   = "ap-southeast-2"
+aws_region   = "ap-southeast-2" # Sydney
 project_name = "taskflow"
 environment  = "prod"
-owner        = "Sidharth"
+owner        = "your-name"
+github_repo  = "sidharthhhh/taskflow-devops"
 
-# GitHub repository in 'owner/repo' format
-github_repo = "sidharthhhh/taskflow-devops"
+# Network: subnets are derived from vpc_cidr automatically
+vpc_cidr           = "10.0.0.0/16"
+az_count           = 2    # 3 for higher resilience
+single_nat_gateway = true # false = one NAT per AZ (HA, +~$33/mo each)
 
-# Network Configuration (Custom VPC across 2 Sydney AZs)
-vpc_cidr             = "10.0.0.0/16"
-availability_zones   = ["ap-southeast-2a", "ap-southeast-2b"]
-public_subnet_cidrs  = ["10.0.1.0/24", "10.0.2.0/24"]
-private_subnet_cidrs = ["10.0.10.0/24", "10.0.20.0/24"]
+# EKS - pick a version still in STANDARD support (1.31-1.34 bill 6x extended support)
+cluster_version        = "1.36"
+endpoint_public_access = true
+admin_cidrs            = ["203.0.113.7/32"] # YOUR public IP /32 (curl ifconfig.me). 0.0.0.0/0 is rejected.
+node_instance_types    = ["t3.medium"]
+node_capacity_type     = "ON_DEMAND" # SPOT is ~70% cheaper but can be interrupted
+node_desired_size      = 3
+node_min_size          = 2
+node_max_size          = 6
 
-# EKS Cluster Configuration (Free-Tier eligible t3.micro nodes)
-cluster_version     = "1.31"
-node_instance_types = ["t3.micro"]
-node_desired_size   = 4
-node_min_size       = 2
-node_max_size       = 6
+# Optional ECR (images currently come from Docker Hub)
+enable_ecr = false
 
-# Restrict public EKS API access if desired (default open to 0.0.0.0/0)
-cluster_endpoint_public_access_cidrs = ["0.0.0.0/0"]
-
-# Container Registry Configuration (All Polyglot Microservices + Frontend)
-ecr_repositories = [
-  "taskflow-app",
-  "taskflow-auth-service",
-  "taskflow-analytics-service",
-  "taskflow-scheduler-service",
-  "taskflow-notification-service",
-  "taskflow-audit-service",
-  "taskflow-frontend"
-]
-ecr_image_tag_mutability = "MUTABLE"
-
-# Cost Guardrail Budget Configuration
+# Budget: the stack costs roughly $240/month. Use a REAL email.
 enable_budget        = true
-monthly_budget_limit = "25.0"
-budget_alert_email   = "your-email@example.com"
+monthly_budget_limit = "250"
+budget_alert_email   = "you@yourdomain.com"

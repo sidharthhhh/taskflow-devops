@@ -1,0 +1,76 @@
+# =============================================================================
+#  kube-prometheus-stack values for AWS EKS (Prometheus Operator + Prometheus + Grafana)
+#
+#  Deployed by ArgoCD via `helm/argocd-bootstrap` when `enable_monitoring = true`.
+#  Grafana and Prometheus are private; use kubectl port-forward.
+# =============================================================================
+defaultRules:
+  create: false
+
+alertmanager:
+  enabled: false
+
+nodeExporter:
+  enabled: false
+
+# EKS manages control-plane components outside the worker VPC; disable to avoid down targets
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeProxy: { enabled: false }
+kubeEtcd: { enabled: false }
+
+kubeStateMetrics:
+  enabled: true
+kubelet:
+  enabled: true
+
+prometheus:
+  service:
+    type: ClusterIP
+  prometheusSpec:
+    retention: 7d
+    retentionSize: 17GB
+    scrapeInterval: 15s
+    storageSpec: # metrics survive pod restarts / node replacement
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 20Gi
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { memory: 768Mi }
+
+grafana:
+  enabled: true
+  defaultDashboardsEnabled: false
+  # No adminPassword in git: the chart generates a random one into Secret
+  # monitoring-grafana. Read it with:
+  #   kubectl -n monitoring get secret monitoring-grafana -o jsonpath="{.data.admin-password}" | base64 -d
+  # The UI is PRIVATE (ClusterIP): kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80
+  adminUser: admin
+  service:
+    type: ClusterIP
+    port: 80
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+      folderAnnotation: grafana_folder
+      provider:
+        foldersFromFilesStructure: true
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 512Mi }
+
+prometheusOperator:
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 256Mi }

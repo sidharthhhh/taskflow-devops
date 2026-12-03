@@ -1,115 +1,86 @@
-# 🌍 TaskFlow Infrastructure as Code (Terraform)
+# TaskFlow on AWS (Terraform, ap-southeast-2 / Sydney)
 
-This directory contains modular **Terraform** configurations to provision the AWS cloud infrastructure for the **TaskFlow Polyglot Microservices Platform** in **`ap-southeast-2` (Sydney)**.
-
----
-
-## 🏛️ Architecture Overview
-
-- **Networking (`modules/vpc`)**: Dedicated VPC (`10.0.0.0/16`) across `ap-southeast-2a` and `ap-southeast-2b` with public & private subnets, Internet Gateway, NAT Gateway, route tables, and Kubernetes ELB discovery tags (`kubernetes.io/role/elb = 1`, `kubernetes.io/role/internal-elb = 1`).
-- **Multi-Service Container Registry (`modules/ecr`)**: Provisions **7 Amazon ECR repositories** via `for_each` (`taskflow-app`, `taskflow-auth-service`, `taskflow-analytics-service`, `taskflow-scheduler-service`, `taskflow-notification-service`, `taskflow-audit-service`, `taskflow-frontend`), each with push vulnerability scanning, AES-256 encryption, and 30-image lifecycle policies.
-- **Kubernetes Cluster (`modules/eks`)**:
-  - Amazon EKS control plane (`v1.31`, lifecycle `ignore_changes = [version]`) with API/audit/authenticator logs.
-  - Managed Node Group in private subnets running **Amazon Linux 2023 (`AL2023_x86_64_STANDARD`)** on Free-Tier eligible **`t3.micro`** instances (`min: 2`, `desired: 4`, `max: 6` = 16 pod slots).
-  - Node IAM role directly includes `AmazonEBSCSIDriverPolicy` so storage works even in AWS Organizations whose SCP restricts `iam:CreateOpenIDConnectProvider`.
-- **Secrets Management (`secrets.tf`)**: AWS Secrets Manager storing generated PostgreSQL credentials (`username`, `password`, `dbname`, `host`) and a 48-char `jwt_secret` for `auth-service` + `redis_url`.
-- **Disaster Recovery (`backup.tf`)**: Versioned, encrypted S3 bucket with 30-day lifecycle rules for database dumps.
-- **Cost Guardrails (`budget.tf`)**: AWS Budget ($25/mo default) with automated alerts at 80% actual and 100% forecasted spend.
-- **Optional Remote State (`bootstrap/` & `versions.tf`)**: S3 bucket + DynamoDB lock table; local state is enabled by default in `versions.tf` for fast solo setup.
-
----
-
-## 📁 Directory Structure
+Three independent layers, each with its own state file. Splitting them keeps the
+`kubernetes`/`helm` providers out of the cluster's state, so `destroy` never needs
+a reachable cluster, and a mistake in one layer cannot touch another.
 
 ```text
 terraform/
-├── README.md                            # This infrastructure guide
-├── readme/README.md                     # Deep architectural & troubleshooting reference
-├── bootstrap/                           # Optional remote S3 state & DynamoDB lock table
-│   ├── main.tf
-│   ├── variables.tf
-│   └── outputs.tf
-├── modules/
-│   ├── vpc/                             # VPC, subnets, IGW, NAT Gateway, route tables
-│   ├── ecr/                             # Reusable ECR repository + lifecycle policy module
-│   └── eks/                             # EKS control plane, AL2023 node group, core add-ons
-├── versions.tf                          # Terraform & provider version constraints (local state default)
-├── providers.tf                         # AWS provider with default project tags
-├── variables.tf                         # Root input variables (ap-southeast-2, t3.micro, 7 ECR repos)
-├── main.tf                              # Orchestrates VPC, for_each ECR, and EKS modules
-├── github-oidc.tf                       # Optional GitHub OIDC role (commented when SCP restricts OIDC)
-├── secrets.tf                           # Secrets Manager DB + JWT credentials
-├── backup.tf                            # Encrypted S3 backup bucket
-├── budget.tf                            # AWS monthly cost alerts
-├── outputs.tf                           # Cluster name, kubeconfig command, ECR URL map, ARNs
-└── terraform.tfvars.example             # Input variables template
+├── bootstrap/   Layer 0  state bucket (S3 + KMS, native locking, no DynamoDB)
+├── (root)       Layer 1  infra: VPC, EKS, Pod Identity roles, Secrets Manager, backups, budget
+├── platform/    Layer 2  in-cluster: gp3 StorageClass, External Secrets Operator, ArgoCD (+ app bootstrap)
+└── modules/     vpc, eks, ecr
 ```
 
----
+## Security design
 
-## 🚀 Step-by-Step Deployment Guide
+| Area | What is enforced |
+|---|---|
+| State | Private S3 bucket, SSE-KMS, versioning, TLS-only policy, `prevent_destroy`, S3 native locking |
+| API access | Access entries only (no `aws-auth`); public endpoint restricted to `admin_cidrs` (`0.0.0.0/0` is rejected by validation); private endpoint on |
+| Secrets | K8s Secrets envelope-encrypted with a KMS CMK; app credentials live in Secrets Manager (CMK) and reach pods through External Secrets Operator, never git |
+| Pod IAM | EKS **Pod Identity** (the org SCP blocks `iam:CreateOpenIDConnectProvider`, so IRSA/GitHub OIDC are not possible). Roles are least privilege |
+| Nodes | Private subnets only, IMDSv2 required with hop limit 1, encrypted gp3 root volume |
+| Network | Default SG has no rules, VPC flow logs (REJECT), S3 gateway endpoint, NetworkPolicies enforced by the VPC CNI |
+| Admin UIs | ArgoCD and Grafana are ClusterIP only: use `kubectl port-forward` |
+| Cost | `upgrade_policy = STANDARD` (extended support bills the control plane 6x), budget alerts |
 
-### Prerequisites
-- [Terraform](https://www.terraform.io/downloads.html) `>= 1.5.0`
-- [AWS CLI v2](https://aws.amazon.com/cli/) configured for `ap-southeast-2` (`aws configure`)
-- [kubectl](https://kubernetes.io/docs/tasks/tools/) installed
+## Scaling knobs
 
----
+| Need | Change |
+|---|---|
+| More AZs | `az_count = 3` (subnets are derived with `cidrsubnet`) |
+| Egress HA | `single_nat_gateway = false` |
+| More nodes / bigger nodes | `node_max_size`, `node_instance_types` (t3.medium = 17 pods/node) |
+| Cheaper dev | `node_capacity_type = "SPOT"` |
+| Pods autoscale | HPA is in the Helm chart; node autoscaling needs Karpenter or Cluster Autoscaler (not included yet) |
 
-### Step 1: Configure Variables
-```powershell
-cd terraform
-Copy-Item terraform.tfvars.example terraform.tfvars
-```
-Review `terraform.tfvars` (pre-configured for Sydney `ap-southeast-2`, `t3.micro`, EKS `1.31`, and all 7 ECR repositories) and set `budget_alert_email` to your email address.
+## Deploy (nothing here is applied automatically; the stack costs roughly USD 240/month)
 
-*(Optional)* If you prefer remote S3 state instead of local state, first apply `terraform/bootstrap`, then uncomment the `backend "s3"` block in `versions.tf` with your account-specific bucket name (`taskflow-prod-tfstate-<ACCOUNT_ID>`).
+Prerequisites: Terraform >= 1.10, AWS CLI v2 authenticated to account/region, kubectl.
 
----
+```bash
+# Layer 0: state backend (once)
+cd terraform/bootstrap
+terraform init && terraform apply
+terraform output -raw backend_config > ../backend.hcl
+terraform output -raw platform_backend_config > ../platform/backend.hcl
 
-### Step 2: Initialize, Format & Plan
-```powershell
-terraform fmt -check -recursive
-terraform init
-terraform validate
-terraform plan -out=tfplan
-```
+# Layer 1: infra (~15 min)
+cd ..
+cp terraform.tfvars.example terraform.tfvars   # set admin_cidrs (your /32) and a REAL budget_alert_email
+terraform init -backend-config=backend.hcl
+terraform plan -out tfplan && terraform apply tfplan
+$(terraform output -raw configure_kubectl_command)
 
----
-
-### Step 3: Provision Infrastructure
-```powershell
-terraform apply tfplan
-```
-*(Tip for Windows PowerShell: if targeting a module individually, always quote the target flag: `terraform apply -target="module.vpc" -auto-approve`.)*
-
-Provisioning takes ~10–15 minutes for the EKS control plane and AL2023 worker nodes.
-
----
-
-### Step 4: Connect `kubectl` & Deploy Microservices
-```powershell
-# Update kubeconfig from Terraform output
-aws eks update-kubeconfig --region ap-southeast-2 --name taskflow-prod-cluster
-kubectl get nodes -o wide
-
-# Deploy all 9 workloads via Kustomize
-cd ..\k8s\overlays\eks
-kubectl apply -k .
-kubectl get pods,svc -n taskflow
+# Layer 2: platform (ArgoCD, External Secrets, app bootstrap)
+cd platform
+terraform init -backend-config=backend.hcl
+terraform apply
 ```
 
----
+Access (both UIs are private):
 
-## 🧹 Safe Infrastructure Teardown (Order Matters!)
-
-Always delete Kubernetes `LoadBalancer` services **before** running `terraform destroy`, otherwise orphaned AWS ELBs/ENIs will block VPC and subnet deletion with `DependencyViolation`:
-
-```powershell
-# 1. Delete Kubernetes services & workloads first (wait ~60s for AWS ELB cleanup)
-kubectl delete -k ..\k8s\overlays\eks
-
-# 2. Destroy all Terraform-managed AWS infrastructure
-cd ..\terraform
-terraform destroy -auto-approve
+```bash
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d
+kubectl -n argocd port-forward svc/argocd-server 8080:80            # http://localhost:8080
+kubectl -n monitoring get secret monitoring-grafana -o jsonpath="{.data.admin-password}" | base64 -d
+kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80   # http://localhost:3000
+kubectl -n taskflow get svc frontend-service                        # public LoadBalancer hostname
 ```
+
+## Destroy (reverse order)
+
+```bash
+cd terraform/platform && terraform destroy     # first: removes LoadBalancers/EBS volumes created by the cluster
+cd .. && terraform destroy
+# bootstrap is protected by prevent_destroy on purpose
+```
+
+## Notes and known follow-ups
+
+- Docker Hub images are used today; `enable_ecr = true` creates immutable-tag ECR repos if you switch.
+- The in-cluster Postgres is a single pod on an EBS volume with a pg_dump backup bucket. For production use RDS (Multi-AZ).
+- The frontend is plain HTTP on a LoadBalancer. Add an ALB + ACM certificate + WAF (or CloudFront) before real users.
+- `kubernetes`/`helm` providers are pinned to 2.x; 3.x changes provider syntax and should be a separate upgrade.
+- Trivy config scan in CI is report-only until its findings are triaged.

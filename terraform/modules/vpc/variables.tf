@@ -1,37 +1,53 @@
 variable "project_name" {
-  description = "Project name prefix for tags and naming"
+  description = "Project name prefix for naming"
   type        = string
 }
 
 variable "environment" {
-  description = "Deployment environment (e.g., prod, dev)"
+  description = "Deployment environment"
   type        = string
 }
 
 variable "cluster_name" {
-  description = "Name of the EKS cluster for Kubernetes subnet discovery tags"
+  description = "EKS cluster name, used for the kubernetes.io/cluster/* subnet discovery tags"
   type        = string
 }
 
 variable "vpc_cidr" {
-  description = "CIDR block for the VPC"
+  description = "CIDR block of the VPC (a /16 is recommended: pods consume VPC IPs)"
   type        = string
-  default     = "10.0.0.0/16"
+
+  validation {
+    condition     = can(cidrnetmask(var.vpc_cidr)) && tonumber(split("/", var.vpc_cidr)[1]) <= 18
+    error_message = "vpc_cidr must be a valid CIDR no smaller than a /18 (private subnets are carved out of it)."
+  }
 }
 
-variable "availability_zones" {
-  description = "List of availability zones to spread subnets across"
-  type        = list(string)
+variable "az_count" {
+  description = "Number of Availability Zones to spread subnets over (2 is the minimum for EKS, 3 for higher resilience)"
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.az_count >= 2 && var.az_count <= 3
+    error_message = "az_count must be 2 or 3 (ap-southeast-2 has 3 AZs)."
+  }
 }
 
-variable "public_subnet_cidrs" {
-  description = "CIDR blocks for public subnets"
-  type        = list(string)
-  default     = ["10.0.1.0/24", "10.0.2.0/24"]
+variable "single_nat_gateway" {
+  description = "true = one shared NAT gateway (~$33/mo, egress SPOF); false = one per AZ (HA, ~$33/mo each)"
+  type        = bool
+  default     = true
 }
 
-variable "private_subnet_cidrs" {
-  description = "CIDR blocks for private subnets"
-  type        = list(string)
-  default     = ["10.0.10.0/24", "10.0.20.0/24"]
+variable "enable_flow_logs" {
+  description = "Send VPC flow logs for REJECTed traffic to CloudWatch"
+  type        = bool
+  default     = true
+}
+
+variable "flow_logs_retention_days" {
+  description = "CloudWatch retention for flow logs"
+  type        = number
+  default     = 30
 }

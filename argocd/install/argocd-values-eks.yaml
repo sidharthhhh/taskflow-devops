@@ -1,0 +1,26 @@
+# =============================================================================
+#  Argo CD installation values for AWS EKS (Helm chart argo/argo-cd 10.18.2)
+#
+#  Installed automatically by Terraform (`terraform/platform/argocd.tf`).
+#  The UI is PRIVATE (ClusterIP): reach it with
+#    kubectl -n argocd port-forward svc/argocd-server 8080:80
+#  Never expose it with a plain-HTTP public LoadBalancer: it carries the admin login.
+# =============================================================================
+configs:
+  params:
+    server.insecure: true          # plain HTTP inside the cluster only; reached via port-forward
+  cm:
+    timeout.reconciliation: 60s    # poll GitHub `main` every 60s (default 180s)
+
+server:
+  service:
+    type: ClusterIP
+    servicePortHttp: 80
+
+# Disable optional SSO/notification/ApplicationSet components to conserve RAM & pod slots
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  enabled: false

@@ -1,0 +1,17 @@
+repoURL: https://github.com/sidharthhhh/taskflow-devops.git
+targetRevision: main
+
+taskflow:
+  enabled: true
+  namespace: taskflow
+  path: helm/taskflow
+  valueFiles:
+    - values.yaml
+    - values-eks.yaml
+
+monitoring:
+  enabled: true
+  namespace: monitoring
+  chartRepoURL: https://prometheus-community.github.io/helm-charts
+  chartVersion: "93.4.1"
+  valuesFile: monitoring/kube-prometheus-stack-values-eks.yaml

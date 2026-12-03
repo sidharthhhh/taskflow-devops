@@ -1,30 +1,19 @@
 terraform {
-  required_version = ">= 1.5.0"
+  required_version = ">= 1.10.0" # S3 native state locking (use_lockfile)
 
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "~> 5.0"
-    }
-    tls = {
-      source  = "hashicorp/tls"
-      version = "~> 4.0"
+      version = "~> 6.0"
     }
     random = {
       source  = "hashicorp/random"
-      version = "~> 3.5"
+      version = "~> 3.6"
     }
   }
 
-  # ---------------------------------------------------------------------------
-  # Remote Backend Configuration (Uncomment after running terraform/bootstrap)
-  # S3 bucket name must match your Account ID: taskflow-prod-tfstate-666952271651
-  # ---------------------------------------------------------------------------
-  # backend "s3" {
-  #   bucket       = "taskflow-prod-tfstate-666952271651"
-  #   key          = "taskflow/terraform.tfstate"
-  #   region       = "ap-southeast-2"
-  #   use_lockfile = true
-  #   encrypt      = true
-  # }
+  # Partial backend: values come from backend.hcl (see backend.hcl.example and
+  # `terraform -chdir=bootstrap output backend_config`).
+  #   terraform init -backend-config=backend.hcl
+  backend "s3" {}
 }

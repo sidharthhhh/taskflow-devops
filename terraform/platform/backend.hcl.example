@@ -1,0 +1,10 @@
+# Copy to backend.hcl (gitignored). Easiest: paste the output of
+#   terraform -chdir=../bootstrap output -raw platform_backend_config > backend.hcl
+# then:  terraform init -backend-config=backend.hcl
+
+bucket       = "taskflow-prod-tfstate-<YOUR_AWS_ACCOUNT_ID>"
+key          = "taskflow/prod/platform.tfstate"
+region       = "ap-southeast-2"
+encrypt      = true
+kms_key_id   = "<KMS_KEY_ARN_FROM_BOOTSTRAP_OUTPUT>"
+use_lockfile = true
