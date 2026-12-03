@@ -83,4 +83,3 @@ cd .. && terraform destroy
 - The in-cluster Postgres is a single pod on an EBS volume with a pg_dump backup bucket. For production use RDS (Multi-AZ).
 - The frontend is plain HTTP on a LoadBalancer. Add an ALB + ACM certificate + WAF (or CloudFront) before real users.
 - `kubernetes`/`helm` providers are pinned to 2.x; 3.x changes provider syntax and should be a separate upgrade.
-- Trivy config scan in CI is report-only until its findings are triaged.

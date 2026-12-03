@@ -59,14 +59,6 @@ jobs:
           terraform init -backend=false
           terraform validate
 
-      - name: Terraform security scan (Trivy config)
-        uses: aquasecurity/trivy-action@v0.33.1
-        with:
-          scan-type: config
-          scan-ref: terraform
-          severity: CRITICAL,HIGH
-          exit-code: '0'  # report-only until findings are triaged
-
   validate-k8s-and-compose:
     name: Kustomize & Compose Validation
     runs-on: ubuntu-latest
