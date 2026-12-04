@@ -27,7 +27,8 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write     # needed to commit the tag bump back to the branch
+  contents: write         # push the tag-bump branch
+  pull-requests: write    # open + merge the tag-bump PR
 
 jobs:
   push-images:
@@ -111,7 +112,12 @@ jobs:
           test "$(yq '.image.tag' "$FILE")" = "$SHA"
           git diff
 
-      - name: Commit & push tag bump
+      # `main` is protected (PR required), so CD cannot push to it directly.
+      # It pushes a short-lived branch, opens a PR and squash-merges it.
+      # Prereqs: Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
+      - name: Commit tag bump on a branch, open PR, merge
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -119,8 +125,12 @@ jobs:
           if git diff --cached --quiet; then
             echo "Tag already up to date."; exit 0
           fi
+          BRANCH="deploy/bump-${GITHUB_SHA::7}"
+          git checkout -b "$BRANCH"
           git commit -m "deploy: bump image tag to ${GITHUB_SHA::7} [skip ci]"
-          git push origin HEAD:${{ github.ref_name }}
+          git push origin "$BRANCH"
+          gh pr create --base "${{ github.ref_name }}" --head "$BRANCH"             --title "deploy: bump image tag to ${GITHUB_SHA::7}"             --body "Automated GitOps tag bump for ${GITHUB_SHA}. ArgoCD deploys it after merge."
+          gh pr merge "$BRANCH" --squash --delete-branch
 
       - name: Summary
         run: |
