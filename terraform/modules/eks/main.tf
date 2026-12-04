@@ -107,6 +107,14 @@ resource "aws_eks_cluster" "this" {
     support_type = "STANDARD"
   }
 
+  # An empty CIDR list makes AWS fall back to 0.0.0.0/0, so refuse it.
+  lifecycle {
+    precondition {
+      condition     = !var.endpoint_public_access || length(var.public_access_cidrs) > 0
+      error_message = "endpoint_public_access is true but admin_cidrs is empty. AWS would open the API to 0.0.0.0/0. Set admin_cidrs to your IP /32 or set endpoint_public_access = false."
+    }
+  }
+
   depends_on = [
     aws_iam_role_policy_attachment.cluster,
     aws_cloudwatch_log_group.cluster,
