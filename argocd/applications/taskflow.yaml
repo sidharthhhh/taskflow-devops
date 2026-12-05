@@ -24,7 +24,6 @@ spec:
       releaseName: taskflow
       valueFiles:
         - values.yaml
-        - values-local.yaml               # swap for values-eks.yaml etc. per environment
   destination:
     server: https://kubernetes.default.svc
     namespace: taskflow
