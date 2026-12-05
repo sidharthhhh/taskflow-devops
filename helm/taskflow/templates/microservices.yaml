@@ -126,6 +126,10 @@ metadata:
   labels:
     app: {{ $svc.name }}
     {{- include "taskflow.labels" $ | nindent 4 }}
+  {{- with (($svc.service).annotations) }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
   {{- $svcType := (($svc.service).type) | default "ClusterIP" }}
   type: {{ $svcType }}
