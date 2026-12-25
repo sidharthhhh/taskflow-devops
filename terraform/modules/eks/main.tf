@@ -283,6 +283,16 @@ resource "aws_eks_addon" "coredns" {
   depends_on = [aws_eks_node_group.main]
 }
 
+# metrics-server: EKS does not ship one. Without it the HPA (task service) cannot read CPU
+# and never scales (and `kubectl top` fails).
+resource "aws_eks_addon" "metrics_server" {
+  cluster_name                = aws_eks_cluster.this.name
+  addon_name                  = "metrics-server"
+  resolve_conflicts_on_update = "OVERWRITE"
+
+  depends_on = [aws_eks_node_group.main]
+}
+
 # EBS CSI driver: IAM role assumed through Pod Identity
 data "aws_iam_policy_document" "pod_identity_assume" {
   statement {

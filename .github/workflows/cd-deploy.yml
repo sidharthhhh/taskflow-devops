@@ -3,8 +3,8 @@
 #
 #  Flow (branch: main only):
 #    1. push to main  ->  build all 7 images, push to Docker Hub as :<git-sha>
-#    2. rewrite helm/taskflow/values.yaml  image.tag: <git-sha>  and commit it back
-#       to the branch that triggered the run (github.ref_name = main)
+#    2. rewrite helm/taskflow/values.yaml  image.tag: <git-sha>  on a deploy/bump-<sha>
+#       branch, open a PR and squash-merge it (main is protected: no direct pushes)
 #    3. ArgoCD (Application targetRevision: main) sees the
 #       new commit and rolls the cluster forward. No kubectl / cluster credentials in CI.
 #

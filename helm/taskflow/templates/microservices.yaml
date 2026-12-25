@@ -28,6 +28,12 @@ spec:
   replicas: {{ $svc.replicas | default 1 }}
   {{- end }}
   revisionHistoryLimit: 3
+  {{- if and $svc.data $svc.data.persistence.enabled }}
+  # ReadWriteOnce volume (EBS): the new pod can't attach it while the old one still
+  # holds it, so a rolling update would hang with a Multi-Attach error. Stop-then-start instead.
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app: {{ $svc.name }}

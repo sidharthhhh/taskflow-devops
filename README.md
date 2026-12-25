@@ -4,7 +4,7 @@ TaskFlow is a production-ready DevOps platform combining a **Java 17 / Spring Bo
 
 ---
 
-> 📌 **Quick Navigation**: [⚡ Helm + ArgoCD + Grafana (start here)](#️-option-c-helm--argocd-gitops--grafana-local-k3d--recommended) • [🐞 Debugging Commands](#5-debugging-command-reference) • [📘 GitOps Notes](GITOPS-NOTES.md) • [🧩 Microservices Stack](#-polyglot-microservices-architecture) • [🌐 AWS Cloud Architecture](#-whole-aws-cloud-environment-architecture) • [🤝 10 Manual Handshakes](#-manual-handshakes--required-human-efforts) • [☸️ Local K3s](#option-a-local-k3s-deployment-using-k3d) • [☁️ AWS EKS](#option-b-aws-eks-deployment) • [🚀 CI/CD](.github/README.md) • [🌍 Terraform IaC](terraform/README.md) • [🔧 Troubleshooting](#-comprehensive-troubleshooting-guide)
+> 📌 **Quick Navigation**: [📚 EKS End-to-End Learning Guide](docs/EKS-END-TO-END.md) • [⚡ Helm + ArgoCD + Grafana (start here)](#️-option-c-helm--argocd-gitops--grafana-local-k3d--recommended) • [🐞 Debugging Commands](#5-debugging-command-reference) • [📘 GitOps Notes](GITOPS-NOTES.md) • [🧩 Microservices Stack](#-polyglot-microservices-architecture) • [🌐 AWS Cloud Architecture](#-whole-aws-cloud-environment-architecture) • [🤝 10 Manual Handshakes](#-manual-handshakes--required-human-efforts) • [☸️ Local K3s](#option-a-local-k3s-deployment-using-k3d) • [☁️ AWS EKS](#option-b-aws-eks-deployment) • [🚀 CI/CD](.github/README.md) • [🌍 Terraform IaC](terraform/README.md) • [🔧 Troubleshooting](#-comprehensive-troubleshooting-guide)
 
 ---
 

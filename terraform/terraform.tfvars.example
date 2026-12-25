@@ -15,11 +15,11 @@ single_nat_gateway = true # false = one NAT per AZ (HA, +~$33/mo each)
 cluster_version        = "1.36"
 endpoint_public_access = true
 admin_cidrs            = ["203.0.113.7/32"] # YOUR public IP /32 (curl ifconfig.me). 0.0.0.0/0 is rejected.
-node_instance_types    = ["t3.medium"]
+node_instance_types    = ["m7i-flex.large"] # Free-plan accounts can only launch free-tier types (t3.medium is rejected). 8 GiB, 29 pods/node
 node_capacity_type     = "ON_DEMAND" # SPOT is ~70% cheaper but can be interrupted
-node_desired_size      = 3
+node_desired_size      = 2
 node_min_size          = 2
-node_max_size          = 6
+node_max_size          = 4
 
 # Optional ECR (images currently come from Docker Hub)
 enable_ecr = false
