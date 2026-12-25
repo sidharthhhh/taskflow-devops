@@ -16,7 +16,7 @@
 # -----------------------------------------------------------------------------
 image:
   registry: docker.io/sidharthhhh
-  tag: 5afcd0901359bd6fdcd92d5100c62ba401fd5b01
+  tag: fbe146b7616a29cd085357fd6ecb13ff73fdc877
   pullPolicy: IfNotPresent
 # -----------------------------------------------------------------------------
 # Pod hardening applied to every microservice container (override per service
